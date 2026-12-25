@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "347797621980",
+    "project_id": "tawasul-gps",
+    "storage_bucket": "tawasul-gps.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:347797621980:android:3f7d4a468a8d8cac23b819",
+        "android_client_info": {
+          "package_name": "com.tawasulgps.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDtBsprd3kpeGxyNT8-Mr8AutHEsg1cK4g"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
