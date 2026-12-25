@@ -1,43 +1,122 @@
 
-name: Build Tawasul GPS
+name: Build Tawasul GPS APK
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract ZIP
-        run: |
-          mkdir extracted
-          unzip -q "$(find . -maxdepth 2 -iname '*.zip' -type f | head -n 1)" -d extracted
-          ls -la extracted/tawasul-gps
-
-      - name: Setup Java
+      - name: Setup Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build APK
+      - name: Extract ZIP
+        shell: bash
         run: |
-          cd extracted/tawasul-gps
-          gradle assembleDebug
+          set -euo pipefail
+
+          ZIP_FILE="Tawasul-GPS-Android-Project-FIXED.zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "Project ZIP not found"
+            exit 1
+          fi
+
+          mkdir -p extracted
+          unzip -q "$ZIP_FILE" -d extracted
+
+          SETTINGS_FILE=$(find extracted -type f \
+            \( -name settings.gradle \
+            -o -name settings.gradle.kts \) \
+            -print -quit)
+
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "Android project settings file not found"
+            exit 1
+          fi
+
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+
+          if [ ! -d "$PROJECT_DIR/app" ]; then
+            echo "Android app folder not found"
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+
+      - name: Add Firebase configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ ! -f google-services.json ]; then
+            echo "Firebase configuration not found"
+            exit 1
+          fi
+
+          cp google-services.json \
+            "$PROJECT_DIR/app/google-services.json"
+
+      - name: Verify project
+        run: |
+          test -f "$PROJECT_DIR/app/google-services.json"
+          ls -la "$PROJECT_DIR/app"
+
+      - name: Build APK
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd "$PROJECT_DIR"
+
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew --no-daemon assembleDebug
+          else
+            gradle --no-daemon assembleDebug
+          fi
+
+      - name: Prepare APK
+        run: |
+          set -euo pipefail
+
+          APK=$(find "$PROJECT_DIR/app/build/outputs/apk" \
+            -type f -name "*.apk" -print -quit)
+
+          if [ -z "$APK" ]; then
+            echo "APK was not generated"
+            exit 1
+          fi
+
+          mkdir -p output
+          cp "$APK" output/Tawasul-GPS.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Tawasul-GPS-APK
-          path: extracted/tawasul-gps/app/build/outputs/apk/debug/*.apk
+          path: output/Tawasul-GPS.apk
+          if-no-files-found: error
+          retention-days: 14
