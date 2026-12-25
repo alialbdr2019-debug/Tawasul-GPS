@@ -1,10 +1,9 @@
 
-name: Unpack and Build Tawasul GPS
+name: Build Tawasul GPS
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -12,18 +11,14 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Find and extract ZIP
+      - name: Extract ZIP
         run: |
           mkdir extracted
-          ZIP_FILE=$(find . -maxdepth 2 -type f -iname "*.zip" | head -n 1)
-          if [ -z "$ZIP_FILE" ]; then
-            echo "ZIP file not found"
-            exit 1
-          fi
-          unzip -q "$ZIP_FILE" -d extracted
+          unzip -q "$(find . -maxdepth 2 -iname '*.zip' -type f | head -n 1)" -d extracted
+          ls -la extracted/tawasul-gps
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -31,21 +26,18 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
       - name: Build APK
         run: |
-          GRADLEW=$(find extracted -type f -name gradlew | head -n 1)
-          if [ -z "$GRADLEW" ]; then
-            echo "gradlew not found in ZIP"
-            exit 1
-          fi
-          cd "$(dirname "$GRADLEW")"
-          chmod +x gradlew
-          ./gradlew assembleDebug
-          APK=$(find . -type f -name "*.apk" | head -n 1)
-          cp "$APK" "$GITHUB_WORKSPACE/Tawasul-GPS.apk"
+          cd extracted/tawasul-gps
+          gradle assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Tawasul-GPS-APK
-          path: Tawasul-GPS.apk
+          path: extracted/tawasul-gps/app/build/outputs/apk/debug/*.apk
