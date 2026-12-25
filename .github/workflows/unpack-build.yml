@@ -3,7 +3,9 @@ name: Build Tawasul GPS APK
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
 
 permissions:
   contents: read
@@ -11,6 +13,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -27,71 +30,120 @@ jobs:
           gradle-version: '8.9'
 
       - name: Extract project ZIP
-        id: project
         shell: bash
         run: |
-          ZIP_FILE="$(find . -maxdepth 1 -type f -iname 'Tawasul-GPS-Android-Project-CORRECTED.zip' -print -quit)"
-          if [ -z "$ZIP_FILE" ]; then
-            echo 'Project ZIP was not found in the repository root.'
-            exit 1
-          fi
-          mkdir -p extracted
-          unzip -oq "$ZIP_FILE" -d extracted
-          PROJECT_DIR="$(find extracted -name settings.gradle.kts -type f -printf '%h\n' | head -n 1)"
-          if [ -z "$PROJECT_DIR" ]; then
-            echo 'settings.gradle.kts was not found inside the ZIP.'
-            exit 1
-          fi
-          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Project directory: $PROJECT_DIR"
+          set -euo pipefail
+          ZIP_FILE="Tawasul-GPS-Android-Project-CORRECTED.zip"
 
-      - name: Check Android SDK
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: $ZIP_FILE was not found in the repository root."
+            echo "Files in repository root:"
+            ls -la
+            exit 1
+          fi
+
+          mkdir -p extracted
+          unzip -q -o "$ZIP_FILE" -d extracted
+
+          PROJECT_DIR="$(find extracted -type f -name settings.gradle.kts -print -quit | xargs -r dirname)"
+          if [ -z "$PROJECT_DIR" ] || [ ! -d "$PROJECT_DIR/app" ]; then
+            echo "ERROR: Android project folder or app module was not found inside the ZIP."
+            find extracted -maxdepth 4 -type f | head -100
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Android project found at: $PROJECT_DIR"
+
+      - name: Prepare Android SDK
+        shell: bash
         run: |
-          echo "ANDROID_HOME=${ANDROID_HOME}"
-          test -n "${ANDROID_HOME}" || { echo 'ANDROID_HOME is not configured'; exit 1; }
-          test -d "${ANDROID_HOME}/platforms/android-35" || { echo 'Android SDK platform 35 is not installed on this runner'; exit 1; }
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
+            echo "ERROR: Android SDK was not found on this runner."
+            exit 1
+          fi
+
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ ! -d "$SDK_ROOT/platforms/android-35" ] || [ ! -d "$SDK_ROOT/build-tools/35.0.0" ]; then
+            if [ -z "$SDKMANAGER" ]; then
+              echo "ERROR: sdkmanager was not found; cannot install Android SDK 35."
+              exit 1
+            fi
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
+          fi
+
+          echo "Android SDK ready: $SDK_ROOT"
 
       - name: Read Firebase configuration
         id: firebase
         shell: bash
         run: |
-          JSON_FILE="$(find . -maxdepth 5 -name google-services.json -type f -print -quit)"
+          set -euo pipefail
+          JSON_FILE="$(find . -maxdepth 2 -type f -name google-services.json -print -quit)"
           if [ -z "$JSON_FILE" ]; then
-            echo 'api_key=' >> "$GITHUB_OUTPUT"
-            echo 'app_id=' >> "$GITHUB_OUTPUT"
-            echo 'project_id=' >> "$GITHUB_OUTPUT"
-            echo 'sender_id=' >> "$GITHUB_OUTPUT"
-            echo 'google-services.json not found; Firebase features will remain disabled.'
+            JSON_FILE="$(find "$PROJECT_DIR" -maxdepth 4 -type f -name google-services.json -print -quit)"
+          fi
+
+          if [ -z "$JSON_FILE" ]; then
+            echo "api_key=" >> "$GITHUB_OUTPUT"
+            echo "app_id=" >> "$GITHUB_OUTPUT"
+            echo "project_id=" >> "$GITHUB_OUTPUT"
+            echo "sender_id=" >> "$GITHUB_OUTPUT"
+            echo "google-services.json was not found; Firebase values will be empty."
             exit 0
           fi
+
           python3 - "$JSON_FILE" >> "$GITHUB_OUTPUT" <<'PY'
-          import json, sys
-          with open(sys.argv[1], encoding='utf-8') as f:
+          import json
+          import sys
+
+          with open(sys.argv[1], encoding="utf-8") as f:
               data = json.load(f)
-          project = data.get('project_info', {})
-          client = next((c for c in data.get('client', []) if c.get('client_info', {}).get('android_client_info', {}).get('package_name') == 'com.tawasulgps.app'), None)
+
+          project = data.get("project_info", {})
+          clients = data.get("client", [])
+          client = next(
+              (item for item in clients
+               if item.get("client_info", {}).get("android_client_info", {}).get("package_name") == "com.tawasulgps.app"),
+              None,
+          )
+
           if client is None:
-              raise SystemExit('google-services.json has no Android client for com.tawasulgps.app')
-          keys = client.get('api_key', [])
-          print('api_key=' + (keys[0].get('current_key', '') if keys else ''))
-          print('app_id=' + client.get('client_info', {}).get('mobilesdk_app_id', ''))
-          print('project_id=' + project.get('project_id', ''))
-          print('sender_id=' + str(project.get('project_number', '')))
+              raise SystemExit("google-services.json has no client for com.tawasulgps.app")
+
+          keys = client.get("api_key", [])
+          print("api_key=" + (keys[0].get("current_key", "") if keys else ""))
+          print("app_id=" + client.get("client_info", {}).get("mobilesdk_app_id", ""))
+          print("project_id=" + project.get("project_id", ""))
+          print("sender_id=" + str(project.get("project_number", "")))
           PY
 
-      - name: Build APK
+      - name: Build debug APK
         shell: bash
         run: |
-          cd '${{ steps.project.outputs.project_dir }}'
+          set -euo pipefail
+          cd "$PROJECT_DIR"
           gradle assembleDebug --stacktrace \
             -PFIREBASE_API_KEY='${{ steps.firebase.outputs.api_key }}' \
             -PFIREBASE_APP_ID='${{ steps.firebase.outputs.app_id }}' \
             -PFIREBASE_PROJECT_ID='${{ steps.firebase.outputs.project_id }}' \
             -PFIREBASE_SENDER_ID='${{ steps.firebase.outputs.sender_id }}'
 
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$APK_PATH" ]; then
+            echo "ERROR: APK output was not created at $APK_PATH"
+            exit 1
+          fi
+          mkdir -p "$GITHUB_WORKSPACE/apk-output"
+          cp "$APK_PATH" "$GITHUB_WORKSPACE/apk-output/Tawasul-GPS.apk"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Tawasul-GPS-debug-apk
-          path: extracted/**/app/build/outputs/apk/debug/app-debug.apk
+          path: apk-output/Tawasul-GPS.apk
           if-no-files-found: error
+          retention-days: 14
